@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "PcDn+WtfHBk=",
+  "success": true,
+  "projectFilePath": "/mnt/66ce56a7-ded9-4732-8e62-e7fddd14c939/Programing/OrbitalMath/OrbitalMath/Pulsar4X.Orbital.csproj",
+  "expectedPackageFiles": [
+    "/home/se5a/.nuget/packages/microsoft.netcore.platforms/1.1.0/microsoft.netcore.platforms.1.1.0.nupkg.sha512",
+    "/home/se5a/.nuget/packages/netstandard.library/2.0.0/netstandard.library.2.0.0.nupkg.sha512",
+    "/home/se5a/.nuget/packages/nunit/3.13.3/nunit.3.13.3.nupkg.sha512",
+    "/home/se5a/.nuget/packages/microsoft.netcore.app.ref/8.0.25/microsoft.netcore.app.ref.8.0.25.nupkg.sha512",
+    "/home/se5a/.nuget/packages/microsoft.aspnetcore.app.ref/8.0.25/microsoft.aspnetcore.app.ref.8.0.25.nupkg.sha512"
+  ],
+  "logs": []
+}
