@@ -21,9 +21,12 @@ The namespace is `Pulsar4X.Orbital` (plus `Pulsar4X.Orbital.Helpers` and
 ## Building and testing
 
 ```sh
-dotnet build OrbitalMath.slnx
 dotnet test Pulsar4X.Orbital.Tests/Pulsar4X.Orbital.Tests.csproj
 ```
+
+`OrbitalMath.slnx` lists both projects for IDEs; the `.slnx` format needs
+.NET SDK 9.0.200 or later on the command line. The projects themselves target
+.NET 8 and build with SDK 8.
 
 The tests are pure maths tests (NUnit). Tests that need the Pulsar4X game,
 entities or datablobs live in the main Pulsar4X repository.
