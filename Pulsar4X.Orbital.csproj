@@ -1,16 +1,29 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <Nullable>enable</Nullable>
     <TargetFramework>net8.0</TargetFramework>
+    <PackageId>Pulsar4X.Orbital</PackageId>
+    <Description>Orbital mechanics for Pulsar4X: Kepler elements, state vectors, Lambert and Hohmann transfers, low-thrust (Edelbaum) estimates, and allocation-free vector and matrix types.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NUnit" Version="3.13.3" />
+    <!-- The test project lives in a subfolder of this repo; keep it out of the library. -->
+    <Compile Remove="Pulsar4X.Orbital.Tests/**" />
+    <EmbeddedResource Remove="Pulsar4X.Orbital.Tests/**" />
+    <None Remove="Pulsar4X.Orbital.Tests/**" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="LICENSE" Pack="true" PackagePath="\" />
+    <None Include="COPYING" Pack="true" PackagePath="\" />
+    <None Include="COPYING.LESSER" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>
