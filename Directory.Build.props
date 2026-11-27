@@ -1,0 +1,11 @@
+<Project>
+  <!-- Stops MSBuild picking up a parent repo's Directory.Build.props when this
+       repo is used as a git submodule (e.g. Pulsar4X/external/OrbitalMath). -->
+  <PropertyGroup>
+    <Authors>Pulsar4XDevs</Authors>
+    <Copyright>Copyright (c) Pulsar4X contributors</Copyright>
+    <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Pulsar4xDevs/OrbitalMath</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Pulsar4xDevs/OrbitalMath</RepositoryUrl>
+  </PropertyGroup>
+</Project>
