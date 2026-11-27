@@ -5,6 +5,16 @@ using System.Runtime.InteropServices.ComTypes;
 
 namespace Pulsar4X.Orbital
 {
+    /// <summary>One step of newtonian movement integration (see <see cref="OrbitalMath.IntegrateOneStep"/>).</summary>
+    public struct IntegrationState
+    {
+        public Vector3 Position;
+        public Vector3 Velocity;
+        public Vector3 ManuverDeltaV;
+        public double Mass;
+        public double FuelBurned;
+    }
+
     /// <summary>
     /// Orbit math.
     /// note multiple simular functions for doing the same thing, some of these are untested.
@@ -363,14 +373,8 @@ namespace Pulsar4X.Orbital
         public static double TrueAnomalyFromElements(KeplerElements ke, DateTime time)
         {
             // Get seconds since last time we passed the epoch point in the orbit
-            double timeSinceEpoch = (time - ke.Epoch).TotalSeconds % ke.Period;
-
-            double currentMeanAnomaly = GetMeanAnomalyFromTime(
-                ke.MeanAnomalyAtEpoch, ke.MeanMotion, timeSinceEpoch
-            );
-
-            TryGetEccentricAnomaly(ke.Eccentricity, currentMeanAnomaly, out var eccentricAnomaly);
-            return TrueAnomalyFromEccentricAnomaly(ke.Eccentricity, eccentricAnomaly);
+            double timeSinceEpoch = (time - ke.Epoch).TotalSeconds;
+            return TrueAnomalyFromTime(ke.StandardGravParameter, ke.SemiMajorAxis, ke.Eccentricity, ke.MeanAnomalyAtEpoch,  timeSinceEpoch);
         }
         
         
@@ -439,9 +443,14 @@ namespace Pulsar4X.Orbital
             }
             else
             {
-                var m1 = GetHyperbolicMeanAnomalyFromTime(meanMotion, s);
+                var m1 = m0 + GetHyperbolicMeanAnomalyFromTime(meanMotion, s);
                 TryGetHyperbolicAnomaly(e, m1, out double F);
-                return TrueAnomalyFromHyperbolicAnomaly(e, F);
+                var ta = TrueAnomalyFromHyperbolicAnomaly(e, F);
+                // Extreme leftover hyperbolas (tiny |a|, huge e) overflow sinh in
+                // a second. Hold the epoch true anomaly so callers keep a finite r.
+                if (!double.IsFinite(ta) && s != 0)
+                    return TrueAnomalyFromTime(sgp, a, e, m0, 0);
+                return ta;
             }
         }
         
@@ -467,9 +476,8 @@ namespace Pulsar4X.Orbital
             var foo = Math.Sqrt((e + 1) / (e - 1));
             var foo2 = Math.Tanh(hyperbolicAnomaly / 2);
             var ta = 2 * Math.Atan(foo * foo2);
-            
-            if (ta == double.NaN)
-                throw new Exception("Is NaN");
+            if (!double.IsFinite(ta))
+                return double.NaN;
 
             return Angle.NormaliseRadians(ta);
         }
@@ -648,18 +656,35 @@ namespace Pulsar4X.Orbital
         /// <returns></returns>
         public static Vector3 ParentLocalVeclocityVector(double sgp, Vector3 position, double sma, double eccentricity, double trueAnomaly, double arguemntOfPeriapsis, double inclination, double loAN)
         {
-            //TODO: is it worth storing the resulting matrix somewhere, and then just doing the transform on it?
-            //since loAN and incl don't change, it could be stored in orbitDB if we're doing this often enoguh. 
+            return ParentLocalVeclocityVector(sgp, position, sma, eccentricity, trueAnomaly, arguemntOfPeriapsis,
+                Math.Cos(loAN), Math.Sin(loAN), Math.Cos(inclination), Math.Sin(inclination));
+        }
+
+        /// <summary>
+        /// Instantaneous orbital velocity, parent relative, from the orbit's cached trig values.
+        /// Closed form of Rz(-loAN) * Rx(inclination) applied to the orbit-plane velocity
+        /// (which has no Z). Same products and sums as the Matrix3d path it replaces, without
+        /// allocating four 4x4 matrices per call.
+        /// </summary>
+        public static Vector3 ParentLocalVeclocityVector(double sgp, Vector3 position, double sma, double eccentricity, double trueAnomaly, double arguemntOfPeriapsis,
+            double cosLoAN, double sinLoAN, double cosIncl, double sinIncl)
+        {
+            Vector2 v = ObjectLocalVelocityVector(sgp, position, sma, eccentricity, trueAnomaly, arguemntOfPeriapsis);
+            return new Vector3(
+                cosLoAN * v.X - (sinLoAN * cosIncl) * v.Y,
+                sinLoAN * v.X + (cosLoAN * cosIncl) * v.Y,
+                sinIncl * v.Y);
+        }
+
+        /// <summary>
+        /// The pre-change matrix path of <see cref="ParentLocalVeclocityVector(double, Vector3, double, double, double, double, double, double)"/>.
+        /// Kept only as the reference for tests; it allocates.
+        /// </summary>
+        public static Vector3 ParentLocalVeclocityVectorMatrix(double sgp, Vector3 position, double sma, double eccentricity, double trueAnomaly, double arguemntOfPeriapsis, double inclination, double loAN)
+        {
             var orbitLocal = (Vector3)ObjectLocalVelocityVector(sgp, position, sma, eccentricity, trueAnomaly, arguemntOfPeriapsis);
-
-            var mtxLoAN = Matrix3d.IDRotateZ(-loAN);
-            var mtxincl = Matrix3d.IDRotateX(inclination);
-
-            var mtx = mtxLoAN * mtxincl;
-
-            var transformedVector = mtx.Transform(orbitLocal);
-            return transformedVector;
-
+            var mtx = Matrix3d.IDRotateZ(-loAN) * Matrix3d.IDRotateX(inclination);
+            return mtx.Transform(orbitLocal);
         }
 
         /// <summary>
@@ -744,6 +769,33 @@ namespace Pulsar4X.Orbital
             return transformedVector;
         }
 
+        /// <summary>
+        /// Inertial parent-relative Δv into the burn frame: X radial, Y prograde, Z normal.
+        /// The basis is the state at the burn, the same one <see cref="ProgradeToStateVector(double, Vector3, Vector3, Vector3)"/> inverts.
+        /// </summary>
+        public static Vector3 ToProgradeFrame(Vector3 inertial, Vector3 position, Vector3 velocity)
+        {
+            double radius = position.Length();
+            if (!(radius > 1) || !double.IsFinite(inertial.X) || !double.IsFinite(inertial.Y) || !double.IsFinite(inertial.Z))
+                return inertial;
+
+            Vector3 radial = position / radius;
+            Vector3 h = Vector3.Cross(position, velocity);
+            double hLen = h.Length();
+            Vector3 normal = hLen > 1e-6
+                ? h / hLen
+                : (Math.Abs(radial.Z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(0, 1, 0));
+            Vector3 prograde = Vector3.Cross(normal, radial);
+            double pLen = prograde.Length();
+            if (!(pLen > 1e-8))
+                return inertial;
+            prograde /= pLen;
+            return new Vector3(
+                Vector3.Dot(inertial, radial),
+                Vector3.Dot(inertial, prograde),
+                Vector3.Dot(inertial, normal));
+        }
+
         public static Vector3 ProgradeVector(KeplerElements ke, DateTime dateTime )
         {
             var secondsFromEpoch = (dateTime - ke.Epoch).TotalSeconds;
@@ -809,9 +861,6 @@ namespace Pulsar4X.Orbital
                 Y = Math.Sin(angle) * speed
             };
 
-            if (double.IsNaN(v.X) || double.IsNaN(v.Y))
-                throw new Exception("Result is NaN");
-
             return v;
         }
         
@@ -832,32 +881,21 @@ namespace Pulsar4X.Orbital
             double i = ke.Inclination;
             double e = ke.Eccentricity;
             double a = ke.SemiMajorAxis;
-            
-            double trueAnomaly;
 
-            if (e < 1)
-            {
-                double meanAnomaly = GetMeanAnomalyFromTime(ke.MeanAnomalyAtEpoch, ke.MeanMotion, secondsFromEpoch);
-                TryGetEccentricAnomaly(ke.Eccentricity, meanAnomaly, out double eccAnom);
-                trueAnomaly = TrueAnomalyFromEccentricAnomaly(ke.Eccentricity, eccAnom);
-            }
-            else
-            {
-                var quotient = sgp / Math.Pow(-a, 3);
-                var hyperbolcMeanMotion = Math.Sqrt(quotient);
-                var hyperbolicMeanAnomaly = ke.MeanAnomalyAtEpoch + secondsFromEpoch * hyperbolcMeanMotion;
-                TryGetHyperbolicAnomaly(e, hyperbolicMeanAnomaly, out double hyperbolicAnomalyF);
-                trueAnomaly = TrueAnomalyFromHyperbolicAnomaly(e, hyperbolicAnomalyF);
-            }
+            double trueAnomaly = TrueAnomalyForState(ke, secondsFromEpoch);
+
+            if (!double.IsFinite(trueAnomaly) || !double.IsFinite(a) || !double.IsFinite(sgp))
+                return (new Vector3(double.NaN, double.NaN, double.NaN), new Vector2(double.NaN, double.NaN));
 
             double angleToObj = trueAnomaly + ke.AoP;
 
             double x = Math.Cos(lofAN) * Math.Cos(angleToObj) - Math.Sin(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
             double y = Math.Sin(lofAN) * Math.Cos(angleToObj) + Math.Cos(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
             double z = Math.Sin(i) * Math.Sin(angleToObj);
-            double radius = a * (1 - e * e) / (1 + e * Math.Cos(trueAnomaly));
+            var p = EllipseMath.SemiLatusRectum(a, e);
+            double radius = EllipseMath.RadiusAtTrueAnomaly(trueAnomaly, p, e);
             var position = new Vector3(x, y, z) * radius;
-            
+
             (double speed, double headingAngle) = ObjectLocalVelocityPolar(sgp, position, a, e, trueAnomaly, ke.AoP);
             // ObjectLocalVelocityPolar returns heading with AoP but not LoAN.
             // Rotate by LoAN to match the position reference frame.
@@ -871,11 +909,90 @@ namespace Pulsar4X.Orbital
                 Y = sinLoAN * vx_orbit + cosLoAN * vy_orbit
             };
 
-            if (double.IsNaN(v.X) || double.IsNaN(v.Y))
-                throw new Exception("Result is NaN");
+            if (!IsUsableRelative(position) || !double.IsFinite(v.X) || !double.IsFinite(v.Y))
+            {
+                if (e >= 1 && double.IsFinite(ke.TrueAnomalyAtEpoch)
+                    && trueAnomaly != ke.TrueAnomalyAtEpoch)
+                    return GetStateVectorsAtTrueAnomaly(ke, ke.TrueAnomalyAtEpoch);
+                return (new Vector3(double.NaN, double.NaN, double.NaN), new Vector2(double.NaN, double.NaN));
+            }
 
             return (position, v);
+        }
 
+        static double TrueAnomalyForState(KeplerElements ke, double secondsFromEpoch)
+        {
+            double e = ke.Eccentricity;
+            if (e >= 1
+                && Math.Abs(secondsFromEpoch) < 1e-6
+                && double.IsFinite(ke.TrueAnomalyAtEpoch))
+            {
+                // Extreme leftover hyperbolas (warp dump into a tiny well) cannot
+                // round-trip through mean anomaly. At epoch the stored true anomaly
+                // is the leftover r,v that built this Kepler.
+                return ke.TrueAnomalyAtEpoch;
+            }
+
+            double trueAnomaly;
+            if (e < 1)
+            {
+                double meanAnomaly = GetMeanAnomalyFromTime(ke.MeanAnomalyAtEpoch, ke.MeanMotion, secondsFromEpoch);
+                TryGetEccentricAnomaly(ke.Eccentricity, meanAnomaly, out double eccAnom);
+                trueAnomaly = TrueAnomalyFromEccentricAnomaly(ke.Eccentricity, eccAnom);
+            }
+            else
+            {
+                var quotient = ke.StandardGravParameter / Math.Pow(-ke.SemiMajorAxis, 3);
+                var hyperbolcMeanMotion = Math.Sqrt(quotient);
+                var hyperbolicMeanAnomaly = ke.MeanAnomalyAtEpoch + secondsFromEpoch * hyperbolcMeanMotion;
+                TryGetHyperbolicAnomaly(e, hyperbolicMeanAnomaly, out double hyperbolicAnomalyF);
+                trueAnomaly = TrueAnomalyFromHyperbolicAnomaly(e, hyperbolicAnomalyF);
+            }
+
+            if (!double.IsFinite(trueAnomaly) && e >= 1 && double.IsFinite(ke.TrueAnomalyAtEpoch))
+                return ke.TrueAnomalyAtEpoch;
+            return trueAnomaly;
+        }
+
+        static (Vector3 position, Vector2 velocity) GetStateVectorsAtTrueAnomaly(KeplerElements ke, double trueAnomaly)
+        {
+            var sgp = ke.StandardGravParameter;
+            double lofAN = ke.LoAN;
+            double i = ke.Inclination;
+            double e = ke.Eccentricity;
+            double a = ke.SemiMajorAxis;
+            double angleToObj = trueAnomaly + ke.AoP;
+            double x = Math.Cos(lofAN) * Math.Cos(angleToObj) - Math.Sin(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
+            double y = Math.Sin(lofAN) * Math.Cos(angleToObj) + Math.Cos(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
+            double z = Math.Sin(i) * Math.Sin(angleToObj);
+            var p = EllipseMath.SemiLatusRectum(a, e);
+            double radius = EllipseMath.RadiusAtTrueAnomaly(trueAnomaly, p, e);
+            var position = new Vector3(x, y, z) * radius;
+            (double speed, double headingAngle) = ObjectLocalVelocityPolar(sgp, position, a, e, trueAnomaly, ke.AoP);
+            double vx_orbit = Math.Cos(headingAngle) * speed;
+            double vy_orbit = Math.Sin(headingAngle) * speed;
+            double cosLoAN = Math.Cos(lofAN);
+            double sinLoAN = Math.Sin(lofAN);
+            var v = new Vector2()
+            {
+                X = cosLoAN * vx_orbit - sinLoAN * vy_orbit,
+                Y = sinLoAN * vx_orbit + cosLoAN * vy_orbit
+            };
+            return (position, v);
+        }
+
+        // Same bound as NewtonSimpleMoveDB.ThrowIfTrajectoryUnusable.
+        const double MaxParentRelative_m = 1e14;
+
+        static bool IsFiniteVec(Vector3 v)
+            => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+        static bool IsUsableRelative(Vector3 r)
+        {
+            if (!IsFiniteVec(r))
+                return false;
+            double len = r.Length();
+            return len >= 1 && len <= MaxParentRelative_m;
         }
 
         /// <summary>
@@ -938,11 +1055,11 @@ namespace Pulsar4X.Orbital
         /// <param name="semiMajAxis">Semi maj axis.</param>
         public static double InstantaneousOrbitalSpeed(double standardGravParameter, double distance, double semiMajAxis)
         {
+            if (!(standardGravParameter > 0) || !(distance > 0) || semiMajAxis == 0
+                || double.IsNaN(semiMajAxis) || double.IsNaN(distance))
+                return double.NaN;
             var foo = Math.Abs(2 / distance - 1 / semiMajAxis);
-            var spd = Math.Sqrt(standardGravParameter * foo);
-            if (double.IsNaN(spd))
-                throw new Exception("Speed Result is NaN");
-            return spd;
+            return Math.Sqrt(standardGravParameter * foo);
         }
 
         
@@ -1384,12 +1501,18 @@ namespace Pulsar4X.Orbital
         /// <returns>H</returns>
         public static double GetHyperbolicAnomalyFromTrueAnomaly(double e, double trueAnomaly)
         {
+            if (!(e > 1) || !double.IsFinite(trueAnomaly))
+                return double.NaN;
             var foo = Math.Sqrt((e - 1) / (e + 1));
             var foo2 = Math.Tan(trueAnomaly / 2);
-            var hyperbolicAnomaly = 2 * Math.Atanh(foo * foo2);
-            //hyperboilc anomaly is not an angle so don't normalise
-            //return Angle.NormaliseRadians(hyperbolicAnomaly);
-            return hyperbolicAnomaly;
+            var arg = foo * foo2;
+            if (!double.IsFinite(arg))
+                return double.NaN;
+            if (arg >= 1)
+                arg = 1 - 1e-15;
+            else if (arg <= -1)
+                arg = -1 + 1e-15;
+            return 2 * Math.Atanh(arg);
         }
         public static double GetHyperbolicMeanAnomalyFromTime(double sgp, double a, double secondsFromEpoch)
         {
@@ -1413,6 +1536,34 @@ namespace Pulsar4X.Orbital
         {
             return Math.Abs( semiMajorAxis * Math.Pow((mass / parentMass), 0.4));
         }
+
+        /// <summary>
+        /// Hyperbola with periapsis <paramref name="rp"/> and excess speed <paramref name="vInf"/>.
+        /// <c>a</c> is negative, the sign <see cref="KeplerFromPositionAndVelocity"/> uses.
+        /// <c>b</c> is the impact parameter. <c>turnAngle</c> is the deflection of the velocity.
+        /// </summary>
+        public static (double e, double a, double b, double turnAngle) HyperbolaForPeriapsis(double mu, double vInf, double rp)
+        {
+            if (!(mu > 0) || !(vInf > 0) || !(rp > 0) || !double.IsFinite(mu + vInf + rp))
+                throw new ArgumentOutOfRangeException(nameof(rp), "mu, vInf, and rp must be positive and finite.");
+
+            double a = -mu / (vInf * vInf);
+            double e = 1.0 - rp / a;
+            double b = Math.Abs(a) * Math.Sqrt(e * e - 1.0);
+            double turnAngle = 2.0 * Math.Asin(1.0 / e);
+            return (e, a, b, turnAngle);
+        }
+
+        /// <summary>Δv from the hyperbola's periapsis speed down to circular at <paramref name="rp"/>.</summary>
+        public static double CaptureBurn(double mu, double vInf, double rp)
+            => HyperbolicPeriapsisSpeed(mu, vInf, rp) - Math.Sqrt(mu / rp);
+
+        /// <summary>Δv from circular at <paramref name="rPark"/> up to a hyperbola that leaves with <paramref name="vInf"/>.</summary>
+        public static double EscapeBurn(double mu, double rPark, double vInf)
+            => HyperbolicPeriapsisSpeed(mu, vInf, rPark) - Math.Sqrt(mu / rPark);
+
+        static double HyperbolicPeriapsisSpeed(double mu, double vInf, double r)
+            => Math.Sqrt(vInf * vInf + 2.0 * mu / r);
 
 
 
@@ -1554,9 +1705,112 @@ namespace Pulsar4X.Orbital
             return manuvers;
         }
 
+        /// <summary>
+        /// Pure-function integration step shared by newtonian movement and prediction functions.
+        /// Computes gravity, thrust (with Tsiolkovsky fuel model), and trapezoidal position integration.
+        /// </summary>
+        public static IntegrationState IntegrateOneStep(
+            Vector3 position, Vector3 velocity, Vector3 manuverDeltaV,
+            double mass, double parentMass,
+            double exhaustVelocity, double fuelBurnRate, double dryMass,
+            double timeStep)
+        {
+            double distanceToParent_m = position.Length();
+            distanceToParent_m = Math.Max(distanceToParent_m, 0.1);
+
+            double gravForce = UniversalConstants.Science.GravitationalConstant * (mass * parentMass / Math.Pow(distanceToParent_m, 2));
+            Vector3 gravForceVector = gravForce * -Vector3.Normalise(position);
+            Vector3 totalDVFromGrav = (gravForceVector / mass) * timeStep;
+
+            Vector3 totalDVFromThrust = new Vector3(0, 0, 0);
+            double fuelBurned = 0;
+
+            if (manuverDeltaV.Length() > 0)
+            {
+                double afterBurnMass = mass - fuelBurnRate * timeStep;
+                double dvThisStep = TsiolkovskyRocketEquation(mass, afterBurnMass, exhaustVelocity);
+                dvThisStep = Math.Min(manuverDeltaV.Length(), dvThisStep);
+
+                double availableDV = TsiolkovskyRocketEquation(mass, dryMass, exhaustVelocity);
+                dvThisStep = Math.Min(availableDV, dvThisStep);
+
+                totalDVFromThrust = Vector3.Normalise(manuverDeltaV) * dvThisStep;
+
+                fuelBurned = TsiolkovskyFuelUse(mass, exhaustVelocity, dvThisStep);
+                manuverDeltaV -= totalDVFromThrust;
+                mass -= fuelBurned;
+            }
+
+            Vector3 totalDV = totalDVFromGrav + totalDVFromThrust;
+            Vector3 newVelocity = totalDV + velocity;
+            Vector3 deltaPos = (velocity + newVelocity) / 2 * timeStep;
+
+            return new IntegrationState
+            {
+                Position = position + deltaPos,
+                Velocity = newVelocity,
+                ManuverDeltaV = manuverDeltaV,
+                Mass = mass,
+                FuelBurned = fuelBurned,
+            };
+        }
 
         /// <summary>
-        /// Hohmann transfer manuver, assumes a cicular orbit. 
+        /// Phasing manuver: temporarily change the orbital period to shift position along the same
+        /// orbit by the given phase angle, then circularise back.
+        /// https://en.wikipedia.org/wiki/Orbit_phasing
+        /// </summary>
+        /// <param name="orbit">current orbit</param>
+        /// <param name="sgp">standard gravitational parameter (m^3 s^-2)</param>
+        /// <param name="manuverTime">datetime the manuver should start (idealy at periapsis)</param>
+        /// <param name="phaseAngle">angle in radians between our position and the rendevous position</param>
+        /// <returns>an array of vector3(normal,prograde,radial) and seconds from first manuver. first seconds in array will be 0</returns>
+        public static (Vector3 deltaV, double timeInSeconds)[] OrbitPhasingManuvers(KeplerElements orbit, double sgp, DateTime manuverTime, double phaseAngle)
+        {
+            double orbitalPeriod = orbit.Period;
+            double e = orbit.Eccentricity;
+
+            var wc1 = Math.Sqrt((1 - e) / (1 + e));
+            var wc2 = Math.Tan(phaseAngle / 2);
+
+            double E = 2 * Math.Atan(wc1 * wc2);
+
+            double wc3 = orbitalPeriod / (Math.PI * 2);
+            double wc4 = E - e * Math.Sin(E);
+
+            double phaseTime = wc3 * wc4;
+
+            double phaseOrbitPeriod = orbitalPeriod - phaseTime;
+
+            //using the full Major axis here rather than semiMaj.
+            double phaseOrbitMA = 2 * Math.Cbrt((sgp * phaseOrbitPeriod * phaseOrbitPeriod) / (4 * Math.PI * Math.PI));
+
+            //one of these will be the periapsis, the other the appoapsis, depending on whether we're behind or ahead of the target.
+            double phaseOrbitApsis1 = GetPosition(orbit, manuverTime).Length();
+            double phaseOrbitApsis2 = phaseOrbitMA - phaseOrbitApsis1;
+
+            double wc7 = Math.Sqrt((phaseOrbitApsis1 * phaseOrbitApsis2) / (phaseOrbitMA));
+            double wc8 = Math.Sqrt(2 * sgp);
+            double phaseOrbitAngularMomentum = wc8 * wc7;
+
+            double wc9 = Math.Sqrt((orbit.Apoapsis * orbit.Periapsis) / (orbit.Apoapsis + orbit.Periapsis));
+            double wc10 = Math.Sqrt(2 * sgp);
+            double orbitAngularMomentum = wc9 * wc10;
+
+            double r = GetPosition(orbit, manuverTime).Length();
+
+            double dv = phaseOrbitAngularMomentum / r - orbitAngularMomentum / r;
+
+            (Vector3, double)[] manuvers = new (Vector3, double)[2];
+            manuvers[0] = (new Vector3(0, dv, 0), 0);
+            manuvers[1] = (new Vector3(0, -dv, 0), phaseOrbitPeriod);
+
+            return manuvers;
+        }
+
+
+        /// <summary>
+        /// Hohmann transfer manuver, assumes a cicular orbit.
         /// </summary>
         /// <param name="sgp">standard gravitational parameter (m^3 s^-2)</param>
         /// <param name="aInt">radius of interceptor orbit (meters)</param>
@@ -1638,72 +1892,6 @@ namespace Pulsar4X.Orbital
             var manuvers = new (Vector3 burn1, double timeInSeconds)[2];
             manuvers[0] = (new Vector3(0, deltaVBurn1, 0), tWait);
             manuvers[1] = (new Vector3(0, deltaVBurn2, 0), tTrans);
-            return manuvers;
-        }
-
-
-        public static double[,] HohmannOE2(double sgp, double aInt, double trueInt0, double aTgt, double trueTgt0)
-        {
-            var phase0 = (trueInt0 % (2 * Math.PI)) - (trueTgt0 % (2 * Math.PI)); //diffrence between intercptor true anomolay and tager true anomally at time 0.
-
-            var angVTgt = Math.Sqrt(sgp / Math.Pow(aTgt, 3)); //Angular velocity of interceptor orbit
-            var angVInt = Math.Sqrt(sgp / Math.Pow(aInt, 3)); //Angular veocity of target orbit
-
-            var aTrans = (aInt + aTgt) / 2; //semimajor axis of transfer orbit
-            var tTrans = Math.PI * Math.Sqrt(Math.Pow(aTrans, 3) / sgp); //time of flight for the transfer orbit (time between burn 1 and burn 2)
-
-            var leadAng = angVTgt * tTrans; //lead angle (amount the target moves durring the transfer orbit )
-            var phaseAng = leadAng - Math.PI; //angle between interceptor at time 1 and target at time 2 needs to be -180 degrees (PI radians). Angle between interceptor at t1 and target at t1 is -180 plus the lead angle
-
-            Console.WriteLine("phase0: " + phase0);
-            Console.WriteLine("phaseAng: " + phaseAng);
-
-            var k = 0;
-            var sign = 1;
-            if (aTgt > aInt) //checks if target orbit is larger than interceptor orbit
-            {
-                Console.WriteLine("Larger target orbit");
-                if ((phaseAng - phase0) < 0) //when target orbit is larger than interceptor orbit, the interceptor trails the target durring the launch window. If (phaseAng - phase0) < 0 that means the interceptor trails the target by too little so its passed the launch window and has to wait for the next launch window. 
-                {
-                    k = 1; //used to add 2pi to the twait equation later on. Causes craft to wait till next transfer window.
-                    Console.WriteLine("Missed current transfer window, needed to wait a partial synodic period");
-                }
-            }
-            else
-            {
-                Console.WriteLine("Smaller target orbit");
-                sign = -1; //Causes deltaV direction to be reversed, declerating into lower orbit rather than accelerating into higher orbit
-                if ((phaseAng - phase0) > 0) //when target orbit is smaller than interceptor orbit, the interceptor leads the target durring the launch window. If (phaseAng - phase0) > 0 that means the interceptor leads the target by too little, so its passed the launch window and has to wait for the next launch window. 
-                {
-                    k = -1; //used to subtract 2pi to the twait equation later on to make the numerator negative. Causes craft to wait till next transfer window. Negative because the denominator of the equation is negative in this cercumstance (target orbit smaller than interceptor orbit) so need to make the numerator negative as well to get a positive value for the wait time. 
-                    Console.WriteLine("Missed current transfer window, needed to wait a partial synodic period");
-                }
-            }
-
-            var tWait = (phaseAng - phase0 + 2 * Math.PI * k) / (angVInt - angVTgt); //time to wait for the orbits to aline so burn 1 can start.
-
-            var deltaVBurn1 = sign * Math.Abs(Math.Sqrt(((2 * sgp) / aInt) - (sgp / aTrans)) - Math.Sqrt(sgp / aInt)); //DeltaV from going from Interceptor's orbit to transfer orbit
-            var deltaVBurn2 = sign * Math.Abs(Math.Sqrt(((2 * sgp) / aTgt) - (sgp / aTrans)) - Math.Sqrt(sgp / aTgt)); //DeltaV from going from Transfer orbit to Target's orbit
-
-            //planet postitions at times 1 and 2
-            //var trueInt1 = trueInt0 + angVInt * tWait;
-            //var trueInt2 = trueInt1 + angVInt * tTrans;
-            //var trueTgt1 = trueTgt0 + angVTgt * tWait;
-            //var trueTgt2 = trueTgt1 + angVTgt * tTrans;
-
-            //transfer orbit properties
-            var eTrans = (aTgt - aInt) / (aTgt + aInt); //the appoasis of the transfer orbit is the semimajor axis of the larger orbit, the periapsis is the semimjor axis of the smaller orbi
-            var LoPTrans = trueInt0 + angVInt * tWait; //periapsis of the transfer orbit is the position of the interceptor at the time of the first burn.
-
-            //var manuvers = new (Vector3 burn1, double timeInSeconds)[2];
-            double[,] manuvers = new double[3, 4];
-            manuvers[0, 0] = deltaVBurn1;
-            manuvers[0, 1] = tWait;
-            manuvers[0, 2] = deltaVBurn2;
-            manuvers[0, 3] = tTrans;
-            manuvers[1, 0] = aTrans;
-            manuvers[1, 1] = eTrans;
-            manuvers[1, 2] = LoPTrans;
             return manuvers;
         }
 
