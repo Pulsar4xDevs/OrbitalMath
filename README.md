@@ -65,6 +65,9 @@ library statically linked or bundled into an application without the LGPL
 relinking requirements, as long as you keep to the rest of the LGPL for the
 library itself.
 
+For .NET, the copyright holders read static linking as including
+single-file publish, NativeAOT, and IL merging or trimming.
+
 ## Contributing
 
 Issues and pull requests are welcome. By contributing you agree that your
