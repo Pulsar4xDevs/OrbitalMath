@@ -4,7 +4,7 @@
   <PropertyGroup>
     <Authors>Pulsar4XDevs</Authors>
     <Copyright>Copyright (c) Pulsar4X contributors</Copyright>
-    <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
+    <PackageLicenseExpression>LGPL-3.0-or-later WITH LGPL-3.0-linking-exception</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/Pulsar4xDevs/OrbitalMath</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Pulsar4xDevs/OrbitalMath</RepositoryUrl>
   </PropertyGroup>

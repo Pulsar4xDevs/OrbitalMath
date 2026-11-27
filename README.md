@@ -59,7 +59,14 @@ and [COPYING](COPYING). Code from before the relicensing was released under
 the MIT License and is also available under it; see
 [LICENSES/MIT.txt](LICENSES/MIT.txt).
 
+The LGPL-3.0 linking exception also applies
+(`LGPL-3.0-or-later WITH LGPL-3.0-linking-exception`): you may ship this
+library statically linked or bundled into an application without the LGPL
+relinking requirements, as long as you keep to the rest of the LGPL for the
+library itself.
+
 ## Contributing
 
 Issues and pull requests are welcome. By contributing you agree that your
-contribution is licensed under LGPL-3.0-or-later.
+contribution is licensed under LGPL-3.0-or-later with the linking exception
+above.
