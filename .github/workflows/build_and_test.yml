@@ -3,7 +3,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main", "dimi1010/refactor/cleanup-root"] # Temp include cleanup root, for PR stacking.
+    branches: ["main"]
   schedule:
     - cron: '10 0 * * 0'
 permissions: 

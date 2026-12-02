@@ -1,4 +1,7 @@
 <Solution>
-  <Project Path="Pulsar4X.Orbital/Pulsar4X.Orbital.csproj" />
+  <Folder Name="/GitHubWorkflows/">
+    <File Path=".github/workflows/build_and_test.yml" />
+  </Folder>
   <Project Path="Pulsar4X.Orbital.Tests/Pulsar4X.Orbital.Tests.csproj" />
+  <Project Path="Pulsar4X.Orbital/Pulsar4X.Orbital.csproj" />
 </Solution>
