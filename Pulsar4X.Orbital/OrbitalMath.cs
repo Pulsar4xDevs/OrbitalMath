@@ -1640,16 +1640,8 @@ namespace Pulsar4X.Orbital
 
             return fuelUse;
         }
-        
-        struct Orbit
-        {
-            public Vector3 position;
-            public double T;
-        }
 
-
-        
-               /// <summary>
+        /// <summary>
         /// THIS NEEDS TESTING.
         /// Hohmann the specified GravParamOfParent, semiMajAxisCurrentBody and semiMajAxisOfTarget.
         /// </summary>
