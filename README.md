@@ -1,7 +1,7 @@
 # Pulsar4X OrbitalMath
 
 Orbital mechanics library used by [Pulsar4X](https://github.com/Pulsar4xDevs/Pulsar4x),
-a 4X space strategy game. It has no game dependencies and targets .NET 8.
+a 4X space strategy game. It has no game dependencies and targets .NET 10.
 
 What's in it:
 
@@ -24,9 +24,8 @@ The namespace is `Pulsar4X.Orbital` (plus `Pulsar4X.Orbital.Helpers` and
 dotnet test Pulsar4X.Orbital.Tests/Pulsar4X.Orbital.Tests.csproj
 ```
 
-`OrbitalMath.slnx` lists both projects for IDEs; the `.slnx` format needs
-.NET SDK 9.0.200 or later on the command line. The projects themselves target
-.NET 8 and build with SDK 8.
+`OrbitalMath.slnx` lists both projects for IDEs. The projects target .NET 10
+and need the .NET 10 SDK (`global.json` asks for 10.0.100 or a later 10.0.x).
 
 The tests are pure maths tests (NUnit). Tests that need the Pulsar4X game,
 entities or datablobs live in the main Pulsar4X repository.

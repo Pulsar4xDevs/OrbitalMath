@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <Nullable>enable</Nullable>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <PackageId>Pulsar4X.Orbital</PackageId>
     <Description>Orbital mechanics for Pulsar4X: Kepler elements, state vectors, Lambert and Hohmann transfers, low-thrust (Edelbaum) estimates, and allocation-free vector and matrix types.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
