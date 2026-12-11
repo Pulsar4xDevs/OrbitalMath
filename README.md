@@ -25,7 +25,7 @@ dotnet test Pulsar4X.Orbital.Tests/Pulsar4X.Orbital.Tests.csproj
 ```
 
 `OrbitalMath.slnx` lists both projects for IDEs. The projects target .NET 10
-and need the .NET 10 SDK (`global.json` asks for 10.0.100 or a later 10.0.x).
+and need the .NET 10 SDK (`global.json` asks for 10.0.100 or any newer SDK).
 
 The tests are pure maths tests (NUnit). Tests that need the Pulsar4X game,
 entities or datablobs live in the main Pulsar4X repository.
