@@ -446,8 +446,8 @@ namespace Pulsar4X.Orbital
                 var m1 = m0 + GetHyperbolicMeanAnomalyFromTime(meanMotion, s);
                 TryGetHyperbolicAnomaly(e, m1, out double F);
                 var ta = TrueAnomalyFromHyperbolicAnomaly(e, F);
-                // Extreme leftover hyperbolas (tiny |a|, huge e) overflow sinh in
-                // a second. Hold the epoch true anomaly so callers keep a finite r.
+                // Only bad elements (NaN, e not above 1) get here now: hold the
+                // epoch true anomaly so callers keep a finite r.
                 if (!double.IsFinite(ta) && s != 0)
                     return TrueAnomalyFromTime(sgp, a, e, m0, 0);
                 return ta;
@@ -938,6 +938,8 @@ namespace Pulsar4X.Orbital
                 trueAnomaly = TrueAnomalyFromHyperbolicAnomaly(e, hyperbolicAnomalyF);
             }
 
+            // Not reached by a valid hyperbola (the Kepler solve handles any e > 1 and M);
+            // bad elements hold the epoch.
             if (!double.IsFinite(trueAnomaly) && e >= 1 && double.IsFinite(ke.TrueAnomalyAtEpoch))
                 return ke.TrueAnomalyAtEpoch;
             return trueAnomaly;
@@ -1186,47 +1188,57 @@ namespace Pulsar4X.Orbital
 
         
         /// <summary>
-        /// Uses Newton intergration.
+        /// Solves the hyperbolic Kepler equation M = e sinh(H) - H for H, by Newton's method.
+        /// Works for any e > 1 (1.0001 to 1e9 and beyond) and any finite M.
         /// </summary>
-        /// <param name="eccentricity"></param>
-        /// <param name="hyperbolicMeanAnomaly"></param>
-        /// <param name="hyperbolicAnomalyF"></param>
+        /// <remarks>
+        /// The start is an upper bound of the root, the smallest of asinh(|M| / (e - 1)),
+        /// cbrt(6|M| / e) and max(3, ln(4|M| / e)) (e sinh H - H is at least (e - 1) sinh H, at
+        /// least e H³ / 6, and for H ≥ 3 at least e e^H / 4).
+        /// f(H) = e sinh H - H - |M| is increasing and convex for H > 0, so from above each Newton
+        /// step lands between the root and the last guess: no overshoot, and sinh never overflows.
+        /// Starting at H = M, as this used to, overflowed sinh once |M| passed about 710, which a
+        /// hyperbola reaches far out (e = 10 at Earth's sphere edge) or at once on a very thin one
+        /// (a ship at km/s round an asteroid: e ≈ 1e9, M ≈ 1e11), and the caller got NaN.
+        /// </remarks>
         /// <returns>true if converges, false if not.</returns>
         public static bool TryGetHyperbolicAnomaly(double eccentricity, double hyperbolicMeanAnomaly, out double hyperbolicAnomalyF)
         {
-            bool converges = true;
-            //Kepler's Equation
-            if (e is null)
-                e = new double[numItts];
-            var F = e;
-            const double epsilon = 1E-12; // Plenty of accuracy.
-            int i = 0;
-
-            F[i] = hyperbolicMeanAnomaly;
-
-            do
-            {
-                // Newton's Method.
-                /*                   M - e sinh(H(n)) + H(n)
-                 * H(n+1) = H(n) + ( ------------------------- )
-                 *                        e cosh(H(n) - 1
-                 *
-                 * H == HyperbolicAnomaly, e == Eccentricity, M == MeanAnomaly.
-                 */
-                var dividend = hyperbolicMeanAnomaly - eccentricity * Math.Sinh(F[i]) + F[i];
-                var divisor = eccentricity * Math.Cosh(F[i]) - 1;
-                
-                F[i + 1] = F[i] + dividend / divisor;
-                i++;
-            } while (Math.Abs(F[i] - F[i - 1]) > epsilon && i + 1 < numItts);
-
-            if (i + 1 >= numItts)
-            {
-                converges = false;
-            }
             //***!!! hyperbolic Anomaly is NOT an angle and shouldn't be normalised !!!***
-            //hyperbolicAnomalyF = Angle.NormaliseRadiansPositive(F[i - 1]);
-            hyperbolicAnomalyF = F[i - 1];
+            double m = Math.Abs(hyperbolicMeanAnomaly);
+            if (!(eccentricity > 1) || !double.IsFinite(m))
+            {
+                hyperbolicAnomalyF = double.NaN;
+                return false;
+            }
+            if (m == 0)
+            {
+                hyperbolicAnomalyF = 0;
+                return true;
+            }
+
+            double h = Math.Min(Math.Asinh(m / (eccentricity - 1)), Math.Cbrt(6 * m / eccentricity));
+            h = Math.Min(h, Math.Max(3, Math.Log(4 * m / eccentricity)));
+            bool converges = false;
+            for (int i = 0; i < 200; i++)
+            {
+                double f = eccentricity * Math.Sinh(h) - h - m;
+                double step = f / (eccentricity * Math.Cosh(h) - 1);
+                if (!double.IsFinite(step))
+                    break;
+                double next = h - step;
+                if (!(next < h) || Math.Abs(step) <= 1e-15 * Math.Max(1, h))
+                {
+                    // At the root to rounding: the bound no longer moves down.
+                    converges = true;
+                    if (next < h && next >= 0)
+                        h = next;
+                    break;
+                }
+                h = next;
+            }
+
+            hyperbolicAnomalyF = Math.Sign(hyperbolicMeanAnomaly) * h;
             return converges;
         }
         
