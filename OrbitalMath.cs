@@ -866,55 +866,44 @@ namespace Pulsar4X.Orbital
         
 
         /// <summary>
-        /// returns state vectors, TODO velocity vector should be 3d. TODO Use Orbit.StateVectors
-        /// As this uses newtonion method to calculate eccentricAnomaly, this is relatively expensive. 
+        /// Parent-relative state vectors with a flat velocity: the X and Y of
+        /// <see cref="GetStateVectors3D(KeplerElements, DateTime)"/>. Position is 3D; the velocity's
+        /// out-of-plane part (Z) is dropped. On a coplanar orbit (inclination 0 or π) nothing is lost.
+        /// As this uses newtonion method to calculate eccentricAnomaly, this is relatively expensive.
         /// </summary>
         /// <param name="ke"></param>
         /// <param name="dateTime"></param>
         /// <returns></returns>
-        /// <exception cref="Exception"></exception>
         public static (Vector3 position, Vector2 velocity) GetStateVectors(KeplerElements ke, DateTime dateTime)
         {
+            var (position, velocity) = GetStateVectors3D(ke, dateTime);
+            return (position, new Vector2(velocity.X, velocity.Y));
+        }
+
+        /// <summary>
+        /// Parent-relative position and velocity, both 3D, inclination included (a retrograde orbit,
+        /// inclination π, moves clockwise; an inclined orbit has a Z velocity). Elliptic and hyperbolic.
+        /// As this uses newtonion method to calculate eccentricAnomaly, this is relatively expensive.
+        /// Returns NaN vectors when no usable state exists.
+        /// </summary>
+        public static (Vector3 position, Vector3 velocity) GetStateVectors3D(KeplerElements ke, DateTime dateTime)
+        {
             var secondsFromEpoch = (dateTime - ke.Epoch).TotalSeconds;
-            var sgp = ke.StandardGravParameter;
-            double lofAN = ke.LoAN;
-            double i = ke.Inclination;
-            double e = ke.Eccentricity;
-            double a = ke.SemiMajorAxis;
+            var nan = (new Vector3(double.NaN, double.NaN, double.NaN), new Vector3(double.NaN, double.NaN, double.NaN));
 
             double trueAnomaly = TrueAnomalyForState(ke, secondsFromEpoch);
 
-            if (!double.IsFinite(trueAnomaly) || !double.IsFinite(a) || !double.IsFinite(sgp))
-                return (new Vector3(double.NaN, double.NaN, double.NaN), new Vector2(double.NaN, double.NaN));
+            if (!double.IsFinite(trueAnomaly) || !double.IsFinite(ke.SemiMajorAxis) || !double.IsFinite(ke.StandardGravParameter))
+                return nan;
 
-            double angleToObj = trueAnomaly + ke.AoP;
+            var (position, v) = GetStateVectorsAtTrueAnomaly(ke, trueAnomaly);
 
-            double x = Math.Cos(lofAN) * Math.Cos(angleToObj) - Math.Sin(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
-            double y = Math.Sin(lofAN) * Math.Cos(angleToObj) + Math.Cos(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
-            double z = Math.Sin(i) * Math.Sin(angleToObj);
-            var p = EllipseMath.SemiLatusRectum(a, e);
-            double radius = EllipseMath.RadiusAtTrueAnomaly(trueAnomaly, p, e);
-            var position = new Vector3(x, y, z) * radius;
-
-            (double speed, double headingAngle) = ObjectLocalVelocityPolar(sgp, position, a, e, trueAnomaly, ke.AoP);
-            // ObjectLocalVelocityPolar returns heading with AoP but not LoAN.
-            // Rotate by LoAN to match the position reference frame.
-            double vx_orbit = Math.Cos(headingAngle) * speed;
-            double vy_orbit = Math.Sin(headingAngle) * speed;
-            double cosLoAN = Math.Cos(lofAN);
-            double sinLoAN = Math.Sin(lofAN);
-            var v = new Vector2()
+            if (!IsUsableRelative(position) || !IsFiniteVec(v))
             {
-                X = cosLoAN * vx_orbit - sinLoAN * vy_orbit,
-                Y = sinLoAN * vx_orbit + cosLoAN * vy_orbit
-            };
-
-            if (!IsUsableRelative(position) || !double.IsFinite(v.X) || !double.IsFinite(v.Y))
-            {
-                if (e >= 1 && double.IsFinite(ke.TrueAnomalyAtEpoch)
+                if (ke.Eccentricity >= 1 && double.IsFinite(ke.TrueAnomalyAtEpoch)
                     && trueAnomaly != ke.TrueAnomalyAtEpoch)
                     return GetStateVectorsAtTrueAnomaly(ke, ke.TrueAnomalyAtEpoch);
-                return (new Vector3(double.NaN, double.NaN, double.NaN), new Vector2(double.NaN, double.NaN));
+                return nan;
             }
 
             return (position, v);
@@ -954,30 +943,18 @@ namespace Pulsar4X.Orbital
             return trueAnomaly;
         }
 
-        static (Vector3 position, Vector2 velocity) GetStateVectorsAtTrueAnomaly(KeplerElements ke, double trueAnomaly)
+        static (Vector3 position, Vector3 velocity) GetStateVectorsAtTrueAnomaly(KeplerElements ke, double trueAnomaly)
         {
-            var sgp = ke.StandardGravParameter;
-            double lofAN = ke.LoAN;
-            double i = ke.Inclination;
-            double e = ke.Eccentricity;
-            double a = ke.SemiMajorAxis;
-            double angleToObj = trueAnomaly + ke.AoP;
-            double x = Math.Cos(lofAN) * Math.Cos(angleToObj) - Math.Sin(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
-            double y = Math.Sin(lofAN) * Math.Cos(angleToObj) + Math.Cos(lofAN) * Math.Sin(angleToObj) * Math.Cos(i);
-            double z = Math.Sin(i) * Math.Sin(angleToObj);
-            var p = EllipseMath.SemiLatusRectum(a, e);
-            double radius = EllipseMath.RadiusAtTrueAnomaly(trueAnomaly, p, e);
-            var position = new Vector3(x, y, z) * radius;
-            (double speed, double headingAngle) = ObjectLocalVelocityPolar(sgp, position, a, e, trueAnomaly, ke.AoP);
-            double vx_orbit = Math.Cos(headingAngle) * speed;
-            double vy_orbit = Math.Sin(headingAngle) * speed;
-            double cosLoAN = Math.Cos(lofAN);
-            double sinLoAN = Math.Sin(lofAN);
-            var v = new Vector2()
-            {
-                X = cosLoAN * vx_orbit - sinLoAN * vy_orbit,
-                Y = sinLoAN * vx_orbit + cosLoAN * vy_orbit
-            };
+            double cosLoAN = Math.Cos(ke.LoAN);
+            double sinLoAN = Math.Sin(ke.LoAN);
+            double cosIncl = Math.Cos(ke.Inclination);
+            double sinIncl = Math.Sin(ke.Inclination);
+            var position = GetPosition(ke.SemiMajorAxis, ke.Eccentricity, ke.AoP, trueAnomaly, cosLoAN, sinLoAN, cosIncl, sinIncl);
+            // The orbit-plane velocity (heading from the node, AoP included) rotated by inclination
+            // then LoAN, as the position is. Rotating by LoAN alone mirrored a retrograde orbit's
+            // velocity and dropped an inclined orbit's Z.
+            var v = ParentLocalVeclocityVector(ke.StandardGravParameter, position, ke.SemiMajorAxis, ke.Eccentricity,
+                trueAnomaly, ke.AoP, cosLoAN, sinLoAN, cosIncl, sinIncl);
             return (position, v);
         }
 
