@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>Pulsar4X.Orbital</PackageId>
+    <Description>Orbital mechanics for Pulsar4X: Kepler elements, state vectors, Lambert and Hohmann transfers, low-thrust (Edelbaum) estimates, and allocation-free vector and matrix types.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="..\COPYING" Pack="true" PackagePath="\" />
+    <None Include="..\COPYING.LESSER" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
